@@ -9,10 +9,11 @@ SUPABASE_KEY = "eyJ0eXAiOiJKV1QiLCJhbGciOiJIUzI1NiJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJ
 MAX_RETRIES = 3
 RETRY_DELAY = 30
 
+# 标签=市场参考阶段，窗口=实际抓取时间（延迟以等数据稳定）
 TIME_SLOTS = {
-    "09:26": (1*60+26, 1*60+33),
-    "11:31": (3*60+31, 3*60+37),
-    "15:01": (7*60+1, 7*60+7),
+    "09:25": (1*60+26, 1*60+33),   # 9:26抓 → 标签显示09:25（集合竞价结束）
+    "11:30": (3*60+31, 3*60+37),   # 11:31抓 → 标签显示11:30（上午收盘）
+    "15:00": (7*60+1,  7*60+7),    # 15:01抓 → 标签显示15:00（全天收盘）
 }
 
 HEADERS = {
@@ -140,7 +141,7 @@ def write_to_cloud(time_point, turnover, rising, limit_up, broken):
         "total_turnover":str(turnover),
         "rising_count":str(rising),
         "limit_up_count":str(limit_up),
-        "broken_count":str(broken) if time_point!="09:26" else "N/A"
+        "broken_count":str(broken) if time_point!="09:25" else "N/A"
     }
     try:
         check = requests.get(SUPABASE_URL, headers=h,
@@ -191,3 +192,4 @@ def main():
 
 if __name__ == "__main__":
     main()
+
