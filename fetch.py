@@ -1,6 +1,6 @@
 """
-早盘助手 v2.1 — 云端版（GitHub Actions）
-新增：昨日对比 + 市场情绪评分 + 修复上证上涨数过滤
+早盘助手 v3 — 云端版（GitHub Actions）
+时间点：09:20 集合竞价 / 11:30 上午收盘 / 15:00 全天收盘
 """
 import requests
 import json
@@ -14,9 +14,9 @@ MAX_RETRIES = 3
 RETRY_DELAY = 30
 
 TIME_SLOTS = {
-    "09:25": (1*60+26, 1*60+35),
-    "11:30": (3*60+31, 3*60+59),
-    "15:00": (7*60+1,  7*60+59),
+    "09:20": (1*60+20, 1*60+25),
+    "11:30": (3*60+30, 3*60+59),
+    "15:00": (7*60+0,  7*60+59),
 }
 
 HEADERS = {
@@ -233,7 +233,7 @@ def write_to_cloud(time_point, data):
         "total_turnover": str(data["turnover"]),
         "rising_count": str(data["rising"]),
         "limit_up_count": str(data["limit_up"]),
-        "broken_count": str(data["broken"]) if time_point != "09:25" else "N/A",
+        "broken_count": str(data["broken"]) if time_point != "09:20" else "N/A",
         "sentiment_score": data.get("sentiment", None),
         "turnover_change": str(data.get("turnover_change","")) if data.get("turnover_change") is not None else None,
         "rising_change": str(data.get("rising_change","")) if data.get("rising_change") is not None else None,
