@@ -1,7 +1,7 @@
 """
-早盘助手 v3.1 — 云端版（GitHub Actions）
+早盘助手 v4 — 微信推送版（GitHub Actions）
 时间点：09:20 集合竞价 / 11:30 上午收盘 / 15:00 全天收盘
-宽窗口策略：容忍 GitHub cron 延迟
+新增：Server酱微信推送
 """
 import requests
 import json
@@ -11,13 +11,14 @@ from datetime import datetime, date, timedelta
 
 SUPABASE_URL = "https://au7f2dhyaiv4.meoo.zone/sb-api/rest/v1/daily_data"
 SUPABASE_KEY = "eyJ0eXAiOiJKV1QiLCJhbGciOiJIUzI1NiJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJvbGUiOiJhbm9uIiwiaWF0IjoxNzgyODk1Mzc1LCJleHAiOjEzMjkzNTM1Mzc1fQ.LsWoyeGCwcQxNxTRLudvjBHWyk4lfHbQbDpN0-NV020"
+SENDKEY = "SCT376083Tr3nNpAXv1zFEykzvuQaHyu0n"
 MAX_RETRIES = 3
 RETRY_DELAY = 30
 
 TIME_SLOTS = {
-    "09:20": (1*60+20, 1*60+35),    # 09:20-09:35 宽窗口防cron迟到
-    "11:30": (3*60+30, 5*60+0),     # 11:30-13:00 午休冻结期
-    "15:00": (7*60+0,  23*60+59),   # 15:00-23:59 收盘后冻结
+    "09:20": (1*60+20, 1*60+35),
+    "11:30": (3*60+30, 5*60+0),
+    "15:00": (7*60+0,  23*60+59),
 }
 
 HEADERS = {
@@ -41,6 +42,29 @@ def retry_fetch(fn, name):
                 time.sleep(RETRY_DELAY)
     print(f"  [{name}] all retries failed")
     return "fail"
+
+
+def send_wechat(time_point, turnover, rising, lu, br, sentiment):
+    tp_names = {"09:20": "集合竞价", "11:30": "上午收盘", "15:00": "全天收盘"}
+    tp_name = tp_names.get(time_point, time_point)
+    title = f"【早盘助手】{time_point} {tp_name}"
+    desp = f"## {time_point} {tp_name}\n\n"
+    desp += f"| 指标 | 数值 |\n|------|------|\n"
+    desp += f"| 总成交额 | {turnover} 亿 |\n"
+    desp += f"| 上证上涨数 | {rising} 家 |\n"
+    desp += f"| 10cm涨停数 | {lu} 家 |\n"
+    if time_point != "09:20":
+        desp += f"| 10cm炸板数 | {br} 家 |\n"
+    if sentiment:
+        desp += f"\n**情绪评分: {sentiment}/10**\n"
+    desp += "\n---\n*主板10cm标的，已剔除ST/创业板/科创板/北交所*"
+    try:
+        r = requests.post(f"https://sctapi.ftqq.com/{SENDKEY}.send",
+                          data={"title": title, "desp": desp}, timeout=10)
+        if r.json().get("code") == 0:
+            print("  WeChat push sent!")
+    except Exception as e:
+        print(f"  WeChat push failed: {e}")
 
 
 def prev_trading_day(check_date=None):
@@ -88,9 +112,7 @@ def get_sh_rising_count():
     url = "https://push2.eastmoney.com/api/qt/clist/get"
     params = {
         "pn":"1","pz":"1","po":"0","np":"1","fltt":"2","invt":"2",
-        "fs":"m:1+t:2",
-        "fields":"f3","fid":"f3",
-        "f3":"0.01,20.0"
+        "fs":"m:1+t:2","fields":"f3","fid":"f3","f3":"0.01,20.0"
     }
     r = requests.get(url, params=params, headers=HEADERS, timeout=15)
     data = r.json()
@@ -309,6 +331,10 @@ def main():
     }
     ok = write_to_cloud(tp, data)
     print(f"  {'OK' if ok else 'FAIL'}")
+
+    print("[WeChat] Sending push...")
+    send_wechat(tp, turnover, rising, lu, br, sentiment)
+
     print(f"{'='*50}")
     print(f"  {tp} | T={turnover}({t_change}%) | R={rising}({r_change}%) | LU={lu} BR={br} | {sentiment}/10")
 
