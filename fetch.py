@@ -1,6 +1,6 @@
 """
-早盘助手 v2 — 云端版（GitHub Actions）
-新增：昨日对比 + 市场情绪评分
+早盘助手 v2.1 — 云端版（GitHub Actions）
+新增：昨日对比 + 市场情绪评分 + 修复上证上涨数过滤
 """
 import requests
 import json
@@ -14,7 +14,7 @@ MAX_RETRIES = 3
 RETRY_DELAY = 30
 
 TIME_SLOTS = {
-    "09:25": (1*60+26, 1*60+31),
+    "09:25": (1*60+26, 1*60+35),
     "11:30": (3*60+31, 3*60+59),
     "15:00": (7*60+1,  7*60+59),
 }
@@ -85,7 +85,12 @@ def get_total_turnover():
 
 def get_sh_rising_count():
     url = "https://push2.eastmoney.com/api/qt/clist/get"
-    params = {"pn":"1","pz":"1","po":"0","np":"1","fltt":"2","invt":"2","fs":"m:1+t:2,m:0+t:6,m:0+t:80","fields":"f3","fid":"f3"}
+    params = {
+        "pn":"1","pz":"1","po":"0","np":"1","fltt":"2","invt":"2",
+        "fs":"m:1+t:2",
+        "fields":"f3","fid":"f3",
+        "f3":"0.01,20.0"
+    }
     r = requests.get(url, params=params, headers=HEADERS, timeout=15)
     data = r.json()
     return data["data"].get("total","fail") if data.get("data") else "fail"
