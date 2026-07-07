@@ -1,3 +1,7 @@
+"""
+早盘助手 v2 — 云端版（GitHub Actions）
+新增：昨日对比 + 市场情绪评分
+"""
 import requests
 import json
 import re
@@ -9,17 +13,17 @@ SUPABASE_KEY = "eyJ0eXAiOiJKV1QiLCJhbGciOiJIUzI1NiJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJ
 MAX_RETRIES = 3
 RETRY_DELAY = 30
 
-# 标签=市场参考阶段，窗口=实际抓取时间（延迟以等数据稳定）
 TIME_SLOTS = {
-    "09:25": (1*60+26, 1*60+33),   # 9:26抓 → 标签显示09:25（集合竞价结束）
-    "11:30": (3*60+31, 3*60+37),   # 11:31抓 → 标签显示11:30（上午收盘）
-    "15:00": (7*60+1,  7*60+7),    # 15:01抓 → 标签显示15:00（全天收盘）
+    "09:25": (1*60+26, 1*60+31),
+    "11:30": (3*60+31, 3*60+59),
+    "15:00": (7*60+1,  7*60+59),
 }
 
 HEADERS = {
     "User-Agent": "Mozilla/5.0",
     "Referer": "https://quote.eastmoney.com/",
 }
+
 
 def retry_fetch(fn, name):
     for attempt in range(1, MAX_RETRIES+1):
@@ -37,6 +41,16 @@ def retry_fetch(fn, name):
     print(f"  [{name}] all retries failed")
     return "fail"
 
+
+def prev_trading_day(check_date=None):
+    if check_date is None:
+        check_date = date.today()
+    d = check_date - timedelta(days=1)
+    while d.weekday() >= 5:
+        d -= timedelta(days=1)
+    return d
+
+
 def is_trading_day(check_date=None):
     if check_date is None:
         check_date = date.today()
@@ -53,6 +67,7 @@ def is_trading_day(check_date=None):
     }
     return check_date not in holidays
 
+
 def get_total_turnover():
     total = 0
     url = "https://hq.sinajs.cn/list=s_sh000001,s_sz399001"
@@ -67,12 +82,14 @@ def get_total_turnover():
                 total += float(parts[-1]) / 10000
     return round(total, 2) if total > 0 else "fail"
 
+
 def get_sh_rising_count():
     url = "https://push2.eastmoney.com/api/qt/clist/get"
     params = {"pn":"1","pz":"1","po":"0","np":"1","fltt":"2","invt":"2","fs":"m:1+t:2,m:0+t:6,m:0+t:80","fields":"f3","fid":"f3"}
     r = requests.get(url, params=params, headers=HEADERS, timeout=15)
     data = r.json()
     return data["data"].get("total","fail") if data.get("data") else "fail"
+
 
 def is_main_board_10cm(code, name):
     c = str(code)
@@ -82,6 +99,7 @@ def is_main_board_10cm(code, name):
     if c.startswith("688"): return False
     if "ST" in n: return False
     return c.startswith("60") or c.startswith("00")
+
 
 def is_new_stock(code):
     try:
@@ -102,6 +120,7 @@ def is_new_stock(code):
             return count < 5
     except: pass
     return False
+
 
 def get_limit_up_and_broken():
     url = "https://push2.eastmoney.com/api/qt/clist/get"
@@ -127,7 +146,75 @@ def get_limit_up_and_broken():
             elif pct >= 3.0: br += 1
     return lu, br
 
-def write_to_cloud(time_point, turnover, rising, limit_up, broken):
+
+def calc_pct(new_val, old_val):
+    try:
+        n = float(new_val)
+        o = float(old_val)
+        if o and o > 0:
+            return round((n - o) / o * 100, 1)
+    except (ValueError, TypeError, ZeroDivisionError):
+        pass
+    return None
+
+
+def calc_sentiment(turnover_change_pct, rising_count, limit_up, broken):
+    score = 5.0
+    if turnover_change_pct is not None:
+        if turnover_change_pct > 20: score += 3
+        elif turnover_change_pct > 10: score += 2
+        elif turnover_change_pct > 0: score += 1
+        elif turnover_change_pct > -10: score -= 0.5
+        elif turnover_change_pct > -20: score -= 1
+        else: score -= 2
+    try:
+        r = float(rising_count)
+        ratio = r / 2200.0
+        if ratio > 0.75: score += 3
+        elif ratio > 0.6: score += 2
+        elif ratio > 0.5: score += 1
+        elif ratio > 0.35: score -= 0.5
+        elif ratio > 0.25: score -= 1
+        else: score -= 2
+    except (ValueError, TypeError): pass
+    try:
+        lu = float(limit_up)
+        if lu > 80: score += 2
+        elif lu > 50: score += 1.5
+        elif lu > 30: score += 1
+        elif lu > 15: score += 0.5
+        elif lu < 10: score -= 0.5
+    except (ValueError, TypeError): pass
+    try:
+        lu_f, br_f = float(limit_up), float(broken)
+        total_lu = lu_f + br_f
+        if total_lu > 0:
+            seal_rate = lu_f / total_lu
+            if seal_rate > 0.9: score += 2
+            elif seal_rate > 0.8: score += 1.5
+            elif seal_rate > 0.7: score += 1
+            elif seal_rate > 0.6: score += 0.5
+            elif seal_rate < 0.5: score -= 1
+    except (ValueError, TypeError, ZeroDivisionError): pass
+    return max(1, min(10, round(score)))
+
+
+def query_yesterday(tp):
+    prev = prev_trading_day()
+    prev_str = prev.strftime("%Y-%m-%d")
+    h = {"apikey":SUPABASE_KEY, "Authorization":f"Bearer {SUPABASE_KEY}"}
+    try:
+        r = requests.get(SUPABASE_URL, headers=h,
+            params={"trade_date":f"eq.{prev_str}","time_point":f"eq.{tp}"}, timeout=10)
+        rows = r.json()
+        if rows:
+            return rows[0]
+    except Exception as e:
+        print(f"  Query yesterday failed: {e}")
+    return None
+
+
+def write_to_cloud(time_point, data):
     today_str = date.today().strftime("%Y-%m-%d")
     h = {
         "apikey":SUPABASE_KEY,
@@ -136,12 +223,15 @@ def write_to_cloud(time_point, turnover, rising, limit_up, broken):
         "Prefer":"resolution=merge-duplicates"
     }
     row = {
-        "trade_date":today_str,
-        "time_point":time_point,
-        "total_turnover":str(turnover),
-        "rising_count":str(rising),
-        "limit_up_count":str(limit_up),
-        "broken_count":str(broken) if time_point!="09:25" else "N/A"
+        "trade_date": today_str,
+        "time_point": time_point,
+        "total_turnover": str(data["turnover"]),
+        "rising_count": str(data["rising"]),
+        "limit_up_count": str(data["limit_up"]),
+        "broken_count": str(data["broken"]) if time_point != "09:25" else "N/A",
+        "sentiment_score": data.get("sentiment", None),
+        "turnover_change": str(data.get("turnover_change","")) if data.get("turnover_change") is not None else None,
+        "rising_change": str(data.get("rising_change","")) if data.get("rising_change") is not None else None,
     }
     try:
         check = requests.get(SUPABASE_URL, headers=h,
@@ -155,6 +245,7 @@ def write_to_cloud(time_point, turnover, rising, limit_up, broken):
     except Exception as e:
         print(f"Write failed: {e}")
         return False
+
 
 def main():
     now = datetime.now()
@@ -184,12 +275,37 @@ def main():
     lu, br = retry_fetch(get_limit_up_and_broken, "LimitUp")
     print(f"  LU={lu} BR={br}")
 
-    print("[4/4] Write to cloud...")
-    ok = write_to_cloud(tp, turnover, rising, lu, br)
+    print("[4/5] Yesterday comparison...")
+    yesterday = query_yesterday(tp)
+    t_change = None
+    r_change = None
+    if yesterday:
+        t_change = calc_pct(turnover, yesterday.get("total_turnover"))
+        r_change = calc_pct(rising, yesterday.get("rising_count"))
+        print(f"  Turnover change: {t_change}%")
+        print(f"  Rising change: {r_change}%")
+    else:
+        print("  No yesterday data")
+
+    print("[5/5] Sentiment score...")
+    sentiment = calc_sentiment(t_change, rising, lu, br)
+    print(f"  Score: {sentiment}/10")
+
+    print("[Write] Writing to cloud...")
+    data = {
+        "turnover": turnover,
+        "rising": rising,
+        "limit_up": lu,
+        "broken": br,
+        "sentiment": sentiment,
+        "turnover_change": t_change,
+        "rising_change": r_change,
+    }
+    ok = write_to_cloud(tp, data)
     print(f"  {'OK' if ok else 'FAIL'}")
-    print(f"{'='*40}")
-    print(f"  {tp} | T={turnover} | R={rising} | LU={lu} | BR={br}")
+    print(f"{'='*50}")
+    print(f"  {tp} | T={turnover}({t_change}%) | R={rising}({r_change}%) | LU={lu} BR={br} | {sentiment}/10")
+
 
 if __name__ == "__main__":
     main()
-
